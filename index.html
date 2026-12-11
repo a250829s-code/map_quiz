@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>現在地クイズマップ</title>
+<meta name="claude:search" content="スマホのGPSで現在地を地図に表示し、近くのスポットに着くとその場所にちなんだ2択クイズが出るWebアプリの試作品。Googleマップ風の地図とクイズを組み合わせたもの。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#f6f7f9;--surface:#fff;--text:#1d2330;--sub:#667085;--accent:#1a73e8;--ok:#188038;--ng:#d93025;--line:#dde1e7;--grid:#e8ebef}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171c;--surface:#1f242c;--text:#e8eaed;--sub:#9aa3af;--accent:#8ab4f8;--ok:#81c995;--ng:#f28b82;--line:#343b46;--grid:#252b33}}
+:root[data-theme="dark"]{--bg:#14171c;--surface:#1f242c;--text:#e8eaed;--sub:#9aa3af;--accent:#8ab4f8;--ok:#81c995;--ng:#f28b82;--line:#343b46;--grid:#252b33}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line);font-size:14px}
+header b{flex:1}
+label{font-size:12px;color:var(--sub);display:flex;align-items:center;gap:4px}
+#map{flex:1;position:relative;overflow:hidden;touch-action:none;background:var(--grid);
+background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:64px 64px}
+#tiles,#marks{position:absolute;inset:0}
+#tiles img{position:absolute;width:256px;height:256px}
+.pin{position:absolute;transform:translate(-50%,-100%);font-size:12px;text-align:center;pointer-events:none}
+.pin i{display:block;width:14px;height:14px;margin:0 auto;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#d93025;border:2px solid #fff}
+.pin span{background:var(--surface);color:var(--text);padding:1px 5px;border-radius:6px;white-space:nowrap;box-shadow:0 1px 3px #0004}
+.me{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 0 0 8px #1a73e833;pointer-events:none}
+.zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+.zoom button,#locate{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:20px}
+#locate{position:absolute;right:10px;bottom:10px;font-size:18px}
+#attr{position:absolute;left:4px;bottom:2px;font-size:10px;color:var(--sub);background:var(--surface);padding:0 4px;opacity:.8}
+#panel{background:var(--surface);border-top:1px solid var(--line);padding:12px 14px 14px;min-height:96px}
+#status{font-size:13px;color:var(--sub);margin-bottom:6px}
+#quiz h2{font-size:12px;margin:0 0 2px;color:var(--accent)}
+#quiz p{font-size:16px;margin:0 0 10px;font-weight:600}
+.choices{display:flex;gap:10px}
+.choices button,#next{flex:1;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:16px}
+.choices button.ok{background:var(--ok);color:#fff;border-color:var(--ok)}
+.choices button.ng{background:var(--ng);color:#fff;border-color:var(--ng)}
+#result{margin-top:8px;font-size:14px}
+#next{margin-top:8px;width:100%}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header><b>📍 現在地クイズマップ</b><label>スコア <span id="score">0/0</span></label><label><input type="checkbox" id="test"> テスト移動</label></header>
+<div id="map"><div id="tiles"></div><div id="marks"></div>
+<div class="zoom"><button id="zin">＋</button><button id="zout">－</button></div>
+<button id="locate" aria-label="現在地へ">◎</button><div id="attr">© OpenStreetMap</div></div>
+<div id="panel"><div id="status">現在地を取得しています…</div>
+<div id="quiz" class="hidden"><h2 id="place"></h2><p id="q"></p><div class="choices" id="ch"></div><div id="result"></div><button id="next" class="hidden">閉じる</button></div></div>
+<script>
+// ★ここを書き換えれば自分のクイズになります（radius はメートル）
+const SPOTS=[
+ {id:1,name:"東京駅",lat:35.6812,lng:139.7671,radius:300,q:"東京駅の丸の内駅舎が開業したのはどっち？",a:["1914年","1964年"],ans:0,exp:"1914年（大正3年）に開業しました。"},
+ {id:2,name:"東京タワー",lat:35.6586,lng:139.7454,radius:300,q:"東京タワーの高さはどっち？",a:["333m","634m"],ans:0,exp:"高さは333mです。634mは東京スカイツリー。"},
+ {id:3,name:"東京スカイツリー",lat:35.7101,lng:139.8107,radius:300,q:"東京スカイツリーの高さはどっち？",a:["333m","634m"],ans:1,exp:"634m（ムサシ）です。"},
+ {id:4,name:"渋谷・ハチ公前",lat:35.6590,lng:139.7005,radius:300,q:"ハチ公は何犬？",a:["秋田犬","柴犬"],ans:0,exp:"秋田犬です。"}
+];
+const $=id=>document.getElementById(id);
+const map=$("map"),tiles=$("tiles"),marks=$("marks");
+let z=15,center={lat:35.6812,lng:139.7671},me=null,follow=true,cur=null,done=new Set(),right=0,total=0;
+const S=256;
+const px=(lat,lng,zz=z)=>{const n=S*2**zz,r=lat*Math.PI/180;return{x:(lng+180)/360*n,y:(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n}};
+const unpx=(x,y,zz=z)=>{const n=S*2**zz;const t=Math.PI*(1-2*y/n);return{lat:Math.atan(Math.sinh(t))*180/Math.PI,lng:x/n*360-180}};
+function dist(a,b,c,d){const R=6371000,t=Math.PI/180,dl=(c-a)*t,dn=(d-b)*t;const h=Math.sin(dl/2)**2+Math.cos(a*t)*Math.cos(c*t)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function render(){
+ const W=map.clientWidth,H=map.clientHeight,c=px(center.lat,center.lng),L=c.x-W/2,T=c.y-H/2,n=2**z;
+ tiles.innerHTML="";
+ for(let tx=Math.floor(L/S);tx<=Math.floor((L+W)/S);tx++)for(let ty=Math.floor(T/S);ty<=Math.floor((T+H)/S);ty++){
+  if(ty<0||ty>=n)continue;const im=new Image();im.src=`https://tile.openstreetmap.org/${z}/${((tx%n)+n)%n}/${ty}.png`;
+  im.style.left=(tx*S-L)+"px";im.style.top=(ty*S-T)+"px";im.onerror=()=>im.remove();tiles.appendChild(im)}
+ marks.innerHTML="";
+ SPOTS.forEach(s=>{const p=px(s.lat,s.lng);const d=document.createElement("div");d.className="pin";d.style.left=(p.x-L)+"px";d.style.top=(p.y-T)+"px";d.innerHTML=`<span>${s.name}</span><i></i>`;marks.appendChild(d)});
+ if(me){const p=px(me.lat,me.lng),d=document.createElement("div");d.className="me";d.style.left=(p.x-L)+"px";d.style.top=(p.y-T)+"px";marks.appendChild(d)}
+}
+function setMe(lat,lng){me={lat,lng};if(follow)center={lat,lng};render();check()}
+function check(){
+ if(!me)return;
+ let best=null,bd=1e12;SPOTS.forEach(s=>{const d=dist(me.lat,me.lng,s.lat,s.lng);if(d<bd){bd=d;best=s}});
+ const inside=best&&bd<=best.radius;
+ if(!inside){cur=null;$("quiz").classList.add("hidden");$("status").textContent=`最寄り：${best.name}まで約${bd>=1000?(bd/1000).toFixed(1)+"km":Math.round(bd)+"m"}`;return}
+ $("status").textContent=`${best.name}の近くにいます`;
+ if(cur===best.id)return;cur=best.id;showQuiz(best)}
+function showQuiz(s){
+ $("quiz").classList.remove("hidden");$("place").textContent="📍 "+s.name;$("q").textContent=s.q;$("result").textContent="";$("next").classList.add("hidden");
+ const ch=$("ch");ch.innerHTML="";
+ s.a.forEach((t,i)=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>{
+  [...ch.children].forEach((x,j)=>{x.disabled=true;if(j===s.ans)x.classList.add("ok")});
+  total++;if(i===s.ans){right++;$("result").textContent="⭕ 正解！ "+s.exp}else{b.classList.add("ng");$("result").textContent="❌ 残念… "+s.exp}
+  $("score").textContent=right+"/"+total;$("next").classList.remove("hidden")};ch.appendChild(b)})}
+$("next").onclick=()=>$("quiz").classList.add("hidden");
+// 操作
+let drag=null,moved=false;
+map.addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;drag={x:e.clientX,y:e.clientY,c:px(center.lat,center.lng)};moved=false;map.setPointerCapture(e.pointerId)});
+map.addEventListener("pointermove",e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>6)moved=true;if(moved){follow=false;center=unpx(drag.c.x-dx,drag.c.y-dy);render()}});
+map.addEventListener("pointerup",e=>{if(drag&&!moved&&$("test").checked){const r=map.getBoundingClientRect(),c=px(center.lat,center.lng);const p=unpx(c.x-map.clientWidth/2+(e.clientX-r.left),c.y-map.clientHeight/2+(e.clientY-r.top));follow=false;setMe(p.lat,p.lng)}drag=null});
+$("zin").onclick=()=>{z=Math.min(19,z+1);render()};$("zout").onclick=()=>{z=Math.max(3,z-1);render()};
+$("locate").onclick=()=>{if(me){follow=true;center={...me};render()}};
+addEventListener("resize",render);
+// GPS
+function startGPS(){
+ if(!navigator.geolocation){gpsFail("この端末ではGPSが使えません");return}
+ try{navigator.geolocation.watchPosition(p=>{if($("test").checked)return;follow=follow;setMe(p.coords.latitude,p.coords.longitude)},
+  e=>gpsFail(e.code===1?"位置情報が許可されていません":"位置情報を取得できません"),{enableHighAccuracy:true,maximumAge:3000,timeout:15000})}catch(e){gpsFail("位置情報を使えません")}}
+function gpsFail(m){$("test").checked=true;$("status").textContent=m+"。「テスト移動」をオンにしたので、地図をタップするとその場所へ移動できます。"}
+render();startGPS();
+</script>
+</body>
+</html>
