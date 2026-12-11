@@ -49,13 +49,7 @@ background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradien
 <div id="panel"><div id="status">現在地を取得しています…</div>
 <div id="quiz" class="hidden"><h2 id="place"></h2><p id="q"></p><div class="choices" id="ch"></div><div id="result"></div><button id="next" class="hidden">閉じる</button></div></div>
 <script>
-// ★ここを書き換えれば自分のクイズになります（radius はメートル）
-const SPOTS=[
- {id:1,name:"東京駅",lat:35.6812,lng:139.7671,radius:300,q:"東京駅の丸の内駅舎が開業したのはどっち？",a:["1914年","1964年"],ans:0,exp:"1914年（大正3年）に開業しました。"},
- {id:2,name:"東京タワー",lat:35.6586,lng:139.7454,radius:300,q:"東京タワーの高さはどっち？",a:["333m","634m"],ans:0,exp:"高さは333mです。634mは東京スカイツリー。"},
- {id:3,name:"東京スカイツリー",lat:35.7101,lng:139.8107,radius:300,q:"東京スカイツリーの高さはどっち？",a:["333m","634m"],ans:1,exp:"634m（ムサシ）です。"},
- {id:4,name:"渋谷・ハチ公前",lat:35.6590,lng:139.7005,radius:300,q:"ハチ公は何犬？",a:["秋田犬","柴犬"],ans:0,exp:"秋田犬です。"}
-];
+let SPOTS=[];
 const $=id=>document.getElementById(id);
 const map=$("map"),tiles=$("tiles"),marks=$("marks");
 let z=15,center={lat:35.6812,lng:139.7671},me=null,follow=true,cur=null,done=new Set(),right=0,total=0;
@@ -75,18 +69,23 @@ function render(){
 }
 function setMe(lat,lng){me={lat,lng};if(follow)center={lat,lng};render();check()}
 function check(){
- if(!me)return;
+ if(!me||!SPOTS.length)return;
  let best=null,bd=1e12;SPOTS.forEach(s=>{const d=dist(me.lat,me.lng,s.lat,s.lng);if(d<bd){bd=d;best=s}});
  const inside=best&&bd<=best.radius;
  if(!inside){cur=null;$("quiz").classList.add("hidden");$("status").textContent=`最寄り：${best.name}まで約${bd>=1000?(bd/1000).toFixed(1)+"km":Math.round(bd)+"m"}`;return}
  $("status").textContent=`${best.name}の近くにいます`;
  if(cur===best.id)return;cur=best.id;showQuiz(best)}
+function shuffle(a){return a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(x=>x[1])}
 function showQuiz(s){
- $("quiz").classList.remove("hidden");$("place").textContent="📍 "+s.name;$("q").textContent=s.q;$("result").textContent="";$("next").classList.add("hidden");
+ const list=s.quiz||[];if(!list.length)return;
+ const k=list[Math.floor(Math.random()*list.length)];
+ const opts=shuffle([{t:k.right,ok:true},{t:k.wrong,ok:false}]);
+ $("quiz").classList.remove("hidden");$("place").textContent="📍 "+s.name;$("q").textContent=k.q;$("result").textContent="";$("next").classList.add("hidden");
  const ch=$("ch");ch.innerHTML="";
- s.a.forEach((t,i)=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>{
-  [...ch.children].forEach((x,j)=>{x.disabled=true;if(j===s.ans)x.classList.add("ok")});
-  total++;if(i===s.ans){right++;$("result").textContent="⭕ 正解！ "+s.exp}else{b.classList.add("ng");$("result").textContent="❌ 残念… "+s.exp}
+ opts.forEach(o=>{const b=document.createElement("button");b.textContent=o.t;b.onclick=()=>{
+  [...ch.children].forEach((x,j)=>{x.disabled=true;if(opts[j].ok)x.classList.add("ok")});
+  total++;const e=k.exp?" "+k.exp:"";
+  if(o.ok){right++;$("result").textContent="⭕ 正解！"+e}else{b.classList.add("ng");$("result").textContent="❌ 残念…"+e}
   $("score").textContent=right+"/"+total;$("next").classList.remove("hidden")};ch.appendChild(b)})}
 $("next").onclick=()=>$("quiz").classList.add("hidden");
 // 操作
@@ -103,7 +102,11 @@ function startGPS(){
  try{navigator.geolocation.watchPosition(p=>{if($("test").checked)return;follow=follow;setMe(p.coords.latitude,p.coords.longitude)},
   e=>gpsFail(e.code===1?"位置情報が許可されていません":"位置情報を取得できません"),{enableHighAccuracy:true,maximumAge:3000,timeout:15000})}catch(e){gpsFail("位置情報を使えません")}}
 function gpsFail(m){$("test").checked=true;$("status").textContent=m+"。「テスト移動」をオンにしたので、地図をタップするとその場所へ移動できます。"}
-render();startGPS();
+async function load(){
+ try{const r=await fetch("quiz.json?"+Date.now());SPOTS=(await r.json()).map((s,i)=>({radius:100,...s,id:i}))}
+ catch(e){$("status").textContent="quiz.json を読み込めません（file:// ではなくURL経由で開いてください）"}
+ render();startGPS()}
+load();
 </script>
 </body>
 </html>
